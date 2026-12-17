@@ -1,6 +1,15 @@
 # 转写与清洗参考规范
 
-## 1. AudioTranscribe 工具
+## 1. 转写后端选择
+
+根据运行环境选择后端：
+
+| 环境 | 后端 | 说明 |
+|------|------|------|
+| WorkBuddy | 内置 `AudioTranscribe` 工具 | 支持中英及方言，带说话人分离，上限约 5 小时 / 1 GB |
+| Codex / 通用 CLI | `scripts/transcribe.py` + 本地 whisper | 无内置 ASR，需本机安装 whisper 后端 |
+
+### 1A. WorkBuddy：AudioTranscribe 工具
 
 长音频语音识别工具，支持中文、英文及方言，带说话人分离，单次上限约 5 小时 / 1 GB。
 
@@ -20,6 +29,41 @@ DeferExecuteTool({
 ```
 
 调用前确认 `filePath` 是绝对路径或可公开访问的 URL。相对路径先解析。转写可能耗时较长，属于正常现象，不要在等待中重复提交。
+
+### 1B. Codex：命令行 whisper 转写
+
+Codex（CLI / IDE / App）没有内置 ASR 工具，使用 `scripts/transcribe.py`，它按优先级自动探测后端：`faster-whisper` → `whisper.cpp` → `openai-whisper`。
+
+首次使用先检查后端：
+
+```bash
+python scripts/transcribe.py --check
+```
+
+若提示无后端，安装其一（推荐 faster-whisper，中文效果好）：
+
+```bash
+pip install faster-whisper          # 推荐；首次会下载模型
+# 或
+pip install openai-whisper          # OpenAI 官方 CLI，需 ffmpeg
+# 或编译 whisper.cpp：https://github.com/ggml-org/whisper.cpp
+```
+
+执行转写（输出带 `[HH:MM:SS]` 时间戳的 Markdown）：
+
+```bash
+python scripts/transcribe.py "<音频路径>" \
+  --model medium --language zh --output transcript_raw.md
+```
+
+参数：
+
+- `--model`：模型名/大小。`medium` 适合大多数中文会议；追求精度用 `large-v3`；资源有限用 `small`/`base`。
+- `--language`：语言代码，如 `zh`、`en`；省略则自动检测。
+- `--backend`：强制指定后端（`faster-whisper` / `whisper.cpp` / `openai-whisper`），默认 `auto`。
+- `--output`：输出路径，默认 `transcript_raw.md`。
+
+whisper 默认不做说话人分离，转写为纯文本时按阶段 3 的说话人归并规范处理。本地 whisper 受内存/显存限制，超长音频务必先按第 3 节分片。
 
 ## 2. 预检命令
 
