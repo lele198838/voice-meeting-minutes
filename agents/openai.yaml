@@ -1,0 +1,21 @@
+# Codex skill 的 UI 元数据与调用策略配置
+# 参考文档：https://developers.openai.com/codex/skills
+interface:
+  display_name: "语音会议纪要"
+  short_description: "把会议录音转写并整理为结构化会议纪要"
+  brand_color: "#3B82F6"
+  default_prompt: "Use $voice-meeting-minutes to transcribe a meeting recording and generate structured minutes."
+
+policy:
+  # 该 skill 无破坏性副作用，保持默认隐式调用（true）
+  allow_implicit_invocation: true
+
+# 本 skill 不依赖 MCP server：转写通过本地 whisper CLI 完成，
+# 因此无需声明 dependencies.tools。若将来改用 MCP 转写服务，在此处添加：
+# dependencies:
+#   tools:
+#     - type: "mcp"
+#       value: "transcription"
+#       description: "Audio transcription MCP server"
+#       transport: "streamable_http"
+#       url: "https://example.com/mcp"
