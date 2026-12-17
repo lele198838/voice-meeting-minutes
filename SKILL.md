@@ -1,6 +1,6 @@
 ---
 name: voice-meeting-minutes
-description: 将语音会议录音（尤其是 Codex 语音会议记录，以及 mp3/wav/m4a/mp4/flac/ogg 等任意会议音频）转写并整理为结构清晰、可直接分发的会议纪要报告。当用户提供会议录音/语音文件，或提出「整理会议记录、根据录音生成纪要、总结语音会议、提取会议待办与决议」等需求时使用。覆盖音频预检、转写、说话人归并、口语清洗、议题/决议/行动项抽取、纪要撰写与校验的完整流程。
+description: 将语音会议录音（包括 Codex 语音会议记录，以及 mp3/wav/m4a/mp4/flac/ogg 等任意会议音频）转写并整理为结构清晰、可直接分发的会议纪要报告。当用户提供会议录音/语音文件，或提出「整理会议记录、根据录音生成纪要、总结语音会议、提取会议待办与决议、会议录音转文字」等需求时使用。覆盖音频预检、转写、说话人归并、口语清洗、议题/决议/行动项抽取、纪要撰写与校验的完整流程。同时兼容 Codex CLI/IDE/App 与 WorkBuddy 两种运行环境。
 agent_created: true
 ---
 
@@ -14,7 +14,7 @@ agent_created: true
 
 - **忠于原声**：只写录音中真实出现的内容。听不清、有争议或未明确结论的内容，明确标注，绝不臆造决议与责任人。
 - **区分事实与推断**：原文陈述直接记录；基于上下文的归纳标注为「推断」，供人工确认。
-- **结果可执行**：每条决议、每个行动项都尽量补齐「谁 / 做什么 / 何时 / 状态四要素」，缺失项用「待确认」占位。
+- **结果可执行**：每条决议、每个行动项都尽量补齐「谁 / 做什么 / 何时 / 状态」四要素，缺失项用「待确认」占位。
 
 ## 何时使用
 
@@ -24,14 +24,30 @@ agent_created: true
 
 若用户提供的已经是文字转录稿（而非音频），跳过「语音转写」阶段，直接从「转写清洗」开始。
 
+## 运行环境与转写后端
+
+本 skill 支持两种运行环境。**先判断当前环境，再选择转写后端**：
+
+| 环境 | 识别方式 | 转写后端 | 交付方式 |
+|------|----------|----------|----------|
+| WorkBuddy | 存在 `ToolSearch` / `DeferExecuteTool` 工具 | 内置 `AudioTranscribe` 工具（见阶段 2A） | 写文件 + `present_files` 展示 |
+| Codex | CLI / IDE / App，有 shell，无上述内置工具 | `scripts/transcribe.py`（调用 whisper，见阶段 2B） | 写文件到工作目录并报告路径 |
+
+两种后端的转写目标一致：产出带时间戳、尽量带说话人信息的 `transcript_raw.md`。后续阶段 3-6 完全相同。
+
+在 Codex 中，用户可用 `$voice-meeting-minutes` 显式调用，或当请求与上方 description 匹配时隐式触发。
+
 ## 工作流决策树
 
 ```
 收到输入
 ├─ 输入是文字转录稿 ────────────────► 从阶段 3 开始
 └─ 输入是音频文件 / URL
-   ├─ 时长/体积在工具限制内 ────────► 阶段 1 → 阶段 2（单次转写）
-   └─ 超过 5 小时或 1 GB ───────────► 阶段 1 → 阶段 2（分片转写后合并）
+   ├─ 判断运行环境
+   │  ├─ WorkBuddy ─► 阶段 2A（AudioTranscribe）
+   │  └─ Codex ─────► 阶段 2B（whisper CLI）
+   ├─ 时长/体积在限制内 ────────────► 单次转写
+   └─ 超长/超大 ────────────────────► 分片转写后合并
 ```
 
 ## 阶段 1：音频预检
@@ -41,10 +57,10 @@ agent_created: true
    ```bash
    ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "<音频路径>"
    ```
-3. 判断是否需要分片：语音转写工具单次上限约 **5 小时 / 1 GB**。超过则调用 `scripts/split_audio.py` 切分，逐片转写后再按时间顺序合并（见 `references/transcription.md`）。
-4. 若本机无 `ffmpeg`/`ffprobe`，先告知用户安装方式；在无法安装时，对超长文件说明限制并请用户自行切分。
+3. 判断是否需要分片：单次转写上限约 **5 小时 / 1 GB**（Codex 本地 whisper 受显存/内存限制，可能更低）。超过则调用 `scripts/split_audio.py` 切分，逐片转写后再按时间顺序合并（见 `references/transcription.md`）。
+4. 若本机无 `ffmpeg`/`ffprobe`，先告知安装方式；无法安装时，对超长文件说明限制并请用户自行切分。
 
-## 阶段 2：语音转写
+## 阶段 2A：语音转写（WorkBuddy 环境）
 
 使用内置的 `AudioTranscribe` 工具（长音频 ASR，支持中文、英文及方言，并做说话人分离）。该工具是**延迟加载工具**，调用方式固定为两步：
 
@@ -60,12 +76,32 @@ agent_created: true
    })
    ```
 
-要点：
+要点：`filePath` 支持本地路径与可访问 URL；支持 wav/mp3/m4a/flv/mp4/wma/3gp/amr/aac/ogg-opus/flac。
 
-- `filePath` 支持本地路径与可访问的音频 URL；支持 wav/mp3/m4a/flv/mp4/wma/3gp/amr/aac/ogg-opus/flac。
-- 大文件/超长会议按 `references/transcription.md` 的分片流程处理，转写结果按起始时间排序拼接，分片边界处做语义衔接。
-- 原始转写文本先完整保存为 `transcript_raw.md`（连同时间戳与说话人标签），作为可追溯底稿，清洗与抽取都基于它进行。
-- 转写工具可能返回带时间戳与说话人标识的文本；若返回为纯文本，则依据说话人分离结果或语气/称呼人工归并发言人。
+## 阶段 2B：语音转写（Codex 环境）
+
+Codex 无内置 ASR 工具，改用命令行 whisper 转写。统一通过 `scripts/transcribe.py` 调用，它会自动探测已安装的 whisper 后端（`faster-whisper` → `whisper.cpp` → `openai-whisper`），并输出带时间戳的文本。
+
+1. 首次使用先确认后端可用：
+   ```bash
+   python scripts/transcribe.py --check
+   ```
+   若无任何后端，按 `references/transcription.md` 的说明安装（推荐 `pip install faster-whisper`，中文场景模型建议 `medium` 或 `large-v3`）。
+
+2. 执行转写：
+   ```bash
+   # 中文会议，medium 模型
+   python scripts/transcribe.py "<音频路径>" --model medium --language zh --output transcript_raw.md
+
+   # 多语言/不确定语种，自动检测
+   python scripts/transcribe.py "<音频路径>" --model large-v3 --output transcript_raw.md
+   ```
+
+3. 超长音频先分片，逐片转写后按 `manifest.json` 的顺序与时间偏移合并（见 `references/transcription.md`）。
+
+4. 若 whisper 未做说话人分离，转写为纯文本时，依据语气、称呼、内容角色人工归并发言人。
+
+无论哪种后端，都把原始转写完整保存为 `transcript_raw.md`（含时间戳与说话人标签），作为可追溯底稿。
 
 ## 阶段 3：转写清洗
 
@@ -120,12 +156,14 @@ agent_created: true
 
 - `<会议主题>_会议纪要_<YYYYMMDD>.md`（默认输出 Markdown）。
 - 同时保留 `transcript_raw.md` 与 `transcript_clean.md` 供追溯；用户需要 Word 版时，再调用文档转换能力输出 `.docx`。
-- 完成后用 `present_files` 展示纪要文件。
+- **交付展示**：WorkBuddy 环境用 `present_files` 展示纪要文件；Codex 环境将文件写入当前工作目录并在回复中报告文件路径。
 
 ## 资源
 
-- `references/transcription.md`：转写工具用法、分片策略、口语清洗与说话人归并规范、术语纠错方法。
+- `references/transcription.md`：转写后端安装、分片策略、口语清洗与说话人归并规范、术语纠错方法。
 - `references/minutes_guide.md`：纪要各字段的抽取规则、决议与行动项判定标准、交付前检查清单。
 - `assets/minutes_template.md`：标准会议纪要 Markdown 模板。
 - `assets/example_minutes.md`：一份填好的纪要范例，用于对齐风格与格式。
 - `scripts/split_audio.py`：超长音频按时间分片工具（依赖 ffmpeg）。
+- `scripts/transcribe.py`：Codex 环境命令行转写工具（自动探测 whisper 后端）。
+- `agents/openai.yaml`：Codex UI 元数据与调用策略配置。
