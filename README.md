@@ -34,7 +34,7 @@ voice-meeting-minutes/
 - **用户级**（所有项目可用）：`~/.workbuddy/skills/voice-meeting-minutes/`
 - **项目级**（团队共享）：`<项目>/.workbuddy/skills/voice-meeting-minutes/`
 
-也可以下载 Release 中的 `voice-meeting-minutes.zip` 解压到上述目录。
+也可以直接下载仓库 `dist/voice-meeting-minutes.zip`（或 [Release v1.0.0](https://github.com/lele198838/voice-meeting-minutes/releases/tag/v1.0.0) 中的同名附件），解压到上述目录即可。
 
 ## 使用
 
